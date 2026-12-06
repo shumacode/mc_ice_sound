@@ -14,7 +14,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 
 public class Ice_sound implements ClientModInitializer {
 	public static final Logger LOGGER = LoggerFactory.getLogger("ice_sound");
@@ -43,6 +45,11 @@ public class Ice_sound implements ClientModInitializer {
 	private static volatile BlockSoundGroup iceGroup;
 	private static volatile BlockSoundGroup packedIceGroup;
 	private static volatile BlockSoundGroup blueIceGroup;
+	/** 自定义方块共用一个声音组，音高沿用「冰」这一行。 */
+	private static volatile BlockSoundGroup customGroup;
+
+	/** 自定义方块（由配置里的 ID 列表解析而来） */
+	private static volatile Set<Block> customBlockSet = Set.of();
 
 	/** 声音事件 id → 音高倍率 */
 	private static volatile Map<Identifier, Float> pitchMultipliers = Map.of();
@@ -56,14 +63,15 @@ public class Ice_sound implements ClientModInitializer {
 			}
 		}
 		IceSoundConfig.get(); // 启动时读一次配置
-		rebuildPitchCache();
+		invalidateAll();
 		IceSoundKeyBindings.register(); // 注册打开配置界面的快捷键（默认 [ ）
 		LOGGER.info("冰冰冰");
 	}
 
-	/** 配置变化后调用：声音组和音高倍率都要重建。 */
+	/** 配置变化后调用：声音组、自定义方块集合、音高倍率都要重建。 */
 	public static void invalidateAll() {
 		invalidateSoundGroups();
+		rebuildCustomBlockSet();
 		rebuildPitchCache();
 	}
 
@@ -71,6 +79,39 @@ public class Ice_sound implements ClientModInitializer {
 		iceGroup = null;
 		packedIceGroup = null;
 		blueIceGroup = null;
+		customGroup = null;
+	}
+
+	/** 把配置里的 "minecraft:glass;minecraft:stone" 解析成方块集合。 */
+	private static void rebuildCustomBlockSet() {
+		IceSoundConfig config = IceSoundConfig.get();
+		if (!config.custom || config.customBlocks.isBlank()) {
+			customBlockSet = Set.of();
+			return;
+		}
+		Set<Block> blocks = new HashSet<>();
+		for (String raw : config.customBlocks.split("[;,]")) {
+			String text = raw.trim();
+			if (text.isEmpty()) {
+				continue;
+			}
+			Identifier id = Identifier.tryParse(text);
+			if (id == null) {
+				LOGGER.warn("[ice_sound] 无效的方块 ID: {}", text);
+				continue;
+			}
+			Block block = Registries.BLOCK.get(id);
+			if (block == null || block == Blocks.AIR) {
+				LOGGER.warn("[ice_sound] 找不到方块: {}", text);
+				continue;
+			}
+			blocks.add(block);
+		}
+		customBlockSet = blocks;
+	}
+
+	public static boolean isCustomBlock(Block block) {
+		return customBlockSet.contains(block);
 	}
 
 	/** 重新计算「事件 id → 音高倍率」：倍率 = 目标音高 / 原版调用系数。 */
@@ -78,7 +119,10 @@ public class Ice_sound implements ClientModInitializer {
 		IceSoundConfig config = IceSoundConfig.get();
 		Map<Identifier, Float> map = new HashMap<>();
 		for (int block = 0; block < IceSoundConfig.BLOCK_COUNT; block++) {
-			if (!config.isBlockEnabled(block)) {
+			// 「冰」这一行同时被自定义方块复用，所以只要有一方启用就要参与
+			boolean rowUsed = config.isBlockEnabled(block)
+					|| (block == IceSoundConfig.BLOCK_ICE && !customBlockSet.isEmpty());
+			if (!rowUsed) {
 				continue;
 			}
 			for (int action = 0; action < IceSoundConfig.ACTION_COUNT; action++) {
@@ -134,6 +178,12 @@ public class Ice_sound implements ClientModInitializer {
 				blueIceGroup = createGroup(IceSoundConfig.BLOCK_BLUE_ICE);
 			}
 			return blueIceGroup;
+		}
+		if (config.custom && customBlockSet.contains(block)) {
+			if (customGroup == null) {
+				customGroup = createGroup(IceSoundConfig.BLOCK_ICE);
+			}
+			return customGroup;
 		}
 		return null;
 	}

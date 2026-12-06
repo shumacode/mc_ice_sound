@@ -7,34 +7,45 @@ import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
 import net.minecraft.client.gui.widget.SliderWidget;
+import net.minecraft.client.gui.widget.TextFieldWidget;
 import net.minecraft.text.Text;
+import net.minecraft.util.Formatting;
 
+import java.nio.file.Path;
 import java.util.Locale;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
 /**
- * 模组配置界面：
+ * 模组配置界面（紧凑布局，兼容 GUI 缩放 4 的 480×250 逻辑分辨率）：
  * <ul>
- *     <li>最上面「全局音效」是一键开关，等于同时切换下面四种音效</li>
- *     <li>中间是四种音效类型：放置 / 破坏 / 行走 / 挖掘</li>
- *     <li>再下面是三种方块：冰 / 浮冰 / 蓝冰</li>
- *     <li>最下面是 4 列（音效）× 3 行（方块）的音高滑块</li>
+ *     <li>自定义音频按钮（结果直接显示在按钮文字上）</li>
+ *     <li>全局音效 → 四种音效 → 三种方块 + 自定义</li>
+ *     <li>自定义方块 ID 输入框</li>
+ *     <li>4 列（音效）× 3 行（方块）的音高滑块</li>
  * </ul>
  */
 public class IceSoundConfigScreen extends Screen {
 	private static final String[] ACTION_LABELS = {"放置", "破坏", "行走", "挖掘"};
 	private static final String[] BLOCK_LABELS = {"冰", "浮冰", "蓝冰"};
 	private static final int GAP = 4;
+	/** 滑块行距 */
+	private static final int ROW = 21;
 
 	private final Screen parent;
 	private final IceSoundConfig snapshot = IceSoundConfig.get().copy();
 
+	private ButtonWidget audioButton;
+	private ButtonWidget resetButton;
 	private ButtonWidget masterButton;
+	private TextFieldWidget blockIdsField;
 	private final ButtonWidget[] actionButtons = new ButtonWidget[IceSoundConfig.ACTION_COUNT];
 	private final ButtonWidget[] blockButtons = new ButtonWidget[IceSoundConfig.BLOCK_COUNT];
+	private ButtonWidget customButton;
 	private final PitchSlider[][] sliders = new PitchSlider[IceSoundConfig.BLOCK_COUNT][IceSoundConfig.ACTION_COUNT];
 
+	/** 音频操作的结果提示；null 表示显示默认文字。 */
+	private Text audioMessage;
 	private int labelX;
 	private int gridLeft;
 	private int sliderWidth;
@@ -49,11 +60,34 @@ public class IceSoundConfigScreen extends Screen {
 	@Override
 	protected void init() {
 		IceSoundConfig config = IceSoundConfig.get();
-		int centerY = this.height / 2;
+
+		// 紧凑纵向布局：标题在 y=4，内容从 top 开始，底部按钮贴底
+		int top = Math.max(16, (this.height - 210) / 2);
+		int audioY = top;
+		int masterY = top + 22;
+		int actionY = top + 44;
+		int blockY = top + 66;
+		int fieldY = top + 88;
+		this.headerY = top + 112;
+		this.sliderTop = top + 124;
+		int bottom = this.height - 24;
+
+		// ---- 自定义音频：选择 / 取消 ----
+		int resetWidth = 110;
+		int audioWidth = Math.max(80, Math.min(240, this.width - resetWidth - GAP - 40));
+		int audioTotal = audioWidth + GAP + resetWidth;
+		int audioLeft = (this.width - audioTotal) / 2;
+		this.audioButton = this.addDrawableChild(ButtonWidget.builder(defaultAudioLabel(), button -> this.chooseAudioFile())
+				.dimensions(audioLeft, audioY, audioWidth, 20).build());
+		if (this.audioMessage != null) {
+			this.audioButton.setMessage(this.audioMessage);
+		}
+		this.resetButton = this.addDrawableChild(ButtonWidget.builder(Text.literal("取消自定义"), button -> this.resetCustomAudio())
+				.dimensions(audioLeft + audioWidth + GAP, audioY, resetWidth, 20).build());
 
 		// ---- 全局音效 ----
 		int masterWidth = Math.min(260, this.width - 40);
-		this.masterButton = this.addDrawableChild(toggle((this.width - masterWidth) / 2, centerY - 96, masterWidth, 20,
+		this.masterButton = this.addDrawableChild(toggle((this.width - masterWidth) / 2, masterY, masterWidth, 20,
 				"全局音效", config::allActionsEnabled, value -> {
 					config.setAllActions(value);
 					Ice_sound.invalidateAll();
@@ -66,7 +100,7 @@ public class IceSoundConfigScreen extends Screen {
 		for (int action = 0; action < IceSoundConfig.ACTION_COUNT; action++) {
 			int index = action;
 			this.actionButtons[action] = this.addDrawableChild(toggle(
-					actionLeft + action * (actionWidth + GAP), centerY - 68, actionWidth, 20,
+					actionLeft + action * (actionWidth + GAP), actionY, actionWidth, 20,
 					ACTION_LABELS[action],
 					() -> config.isActionEnabled(index),
 					value -> {
@@ -75,14 +109,14 @@ public class IceSoundConfigScreen extends Screen {
 					}));
 		}
 
-		// ---- 三种方块 ----
-		int blockWidth = Math.min(130, (this.width - 40 - GAP * 2) / 3);
-		int blockTotal = blockWidth * 3 + GAP * 2;
+		// ---- 三种内置方块 + 自定义 ----
+		int blockWidth = Math.min(130, (this.width - 40 - GAP * 3) / 4);
+		int blockTotal = blockWidth * 4 + GAP * 3;
 		int blockLeft = (this.width - blockTotal) / 2;
 		for (int block = 0; block < IceSoundConfig.BLOCK_COUNT; block++) {
 			int index = block;
 			this.blockButtons[block] = this.addDrawableChild(toggle(
-					blockLeft + block * (blockWidth + GAP), centerY - 42, blockWidth, 20,
+					blockLeft + block * (blockWidth + GAP), blockY, blockWidth, 20,
 					BLOCK_LABELS[block],
 					() -> config.isBlockEnabled(index),
 					value -> {
@@ -90,6 +124,22 @@ public class IceSoundConfigScreen extends Screen {
 						Ice_sound.invalidateAll();
 					}));
 		}
+		this.customButton = this.addDrawableChild(toggle(
+				blockLeft + 3 * (blockWidth + GAP), blockY, blockWidth, 20,
+				"自定义",
+				() -> config.custom,
+				value -> {
+					config.custom = value;
+					Ice_sound.invalidateAll();
+				}));
+
+		// ---- 自定义方块 ID 输入框 ----
+		int fieldWidth = Math.min(360, this.width - 60);
+		this.blockIdsField = this.addDrawableChild(new TextFieldWidget(
+				this.textRenderer, (this.width - fieldWidth) / 2, fieldY, fieldWidth, 20, Text.literal("方块 ID")));
+		this.blockIdsField.setMaxLength(512);
+		this.blockIdsField.setText(config.customBlocks);
+		this.blockIdsField.setPlaceholder(Text.literal("方块 ID，分号分隔：minecraft:glass;minecraft:stone"));
 
 		// ---- 音高滑块：4 列（音效）× 3 行（方块） ----
 		this.sliderWidth = Math.max(72, Math.min(150, (this.width - 34 - 24 - GAP * 3) / 4));
@@ -98,14 +148,12 @@ public class IceSoundConfigScreen extends Screen {
 		int left = (this.width - totalWidth) / 2;
 		this.labelX = left;
 		this.gridLeft = left + 34;
-		this.headerY = centerY - 18;
-		this.sliderTop = centerY - 4;
 
 		for (int block = 0; block < IceSoundConfig.BLOCK_COUNT; block++) {
 			for (int action = 0; action < IceSoundConfig.ACTION_COUNT; action++) {
 				this.sliders[block][action] = this.addDrawableChild(new PitchSlider(
 						this.gridLeft + action * (this.sliderWidth + GAP),
-						this.sliderTop + block * 22,
+						this.sliderTop + block * ROW,
 						this.sliderWidth, 20, block, action));
 			}
 		}
@@ -114,9 +162,9 @@ public class IceSoundConfigScreen extends Screen {
 		int halfWidth = Math.min(150, (this.width - 40 - GAP) / 2);
 		int buttonTotal = halfWidth * 2 + GAP;
 		int buttonLeft = (this.width - buttonTotal) / 2;
-		int bottom = this.height - 40;
 
 		this.addDrawableChild(ButtonWidget.builder(Text.literal("完成"), button -> {
+			config.customBlocks = this.blockIdsField.getText().trim();
 			config.save();
 			this.close();
 		}).dimensions(buttonLeft, bottom, halfWidth, 20).build());
@@ -128,6 +176,65 @@ public class IceSoundConfigScreen extends Screen {
 		}).dimensions(buttonLeft + halfWidth + GAP, bottom, halfWidth, 20).build());
 
 		this.refresh();
+	}
+
+	private Text defaultAudioLabel() {
+		return Text.literal(IceSoundAudio.hasCustomAudio() ? "选择音频文件…（已自定义）" : "选择音频文件…");
+	}
+
+	/** 打开原生文件选择框（放到后台线程，避免卡住渲染），选好后安装并重载资源。 */
+	private void chooseAudioFile() {
+		Thread thread = new Thread(() -> {
+			MinecraftClient client = MinecraftClient.getInstance();
+			try {
+				Path path = IceSoundAudio.pickFileBlocking();
+				if (path == null) {
+					return;
+				}
+				String result = IceSoundAudio.install(path);
+				boolean success = result.startsWith("已应用");
+				client.execute(() -> {
+					if (!success) {
+						this.showAudioMessage(Text.literal(result).formatted(Formatting.RED));
+						return;
+					}
+					String error = IceSoundAudio.enableAndReload(client);
+					this.showAudioMessage(error == null
+							? Text.literal(result).formatted(Formatting.GREEN)
+							: Text.literal(result + "；但" + error).formatted(Formatting.RED));
+					this.updateResetButton();
+				});
+			} catch (Throwable t) {
+				client.execute(() -> this.showAudioMessage(Text.literal("出错：" + t).formatted(Formatting.RED)));
+			}
+		}, "ice_sound-audio");
+		thread.setDaemon(true);
+		thread.start();
+	}
+
+	private void showAudioMessage(Text message) {
+		this.audioMessage = message;
+		if (this.audioButton != null) {
+			this.audioButton.setMessage(message);
+		}
+	}
+
+	/** 取消自定义音频：卸掉资源包、恢复模组自带的 ice_ice_ice.ogg。 */
+	private void resetCustomAudio() {
+		String error = IceSoundAudio.remove(MinecraftClient.getInstance());
+		if (error != null) {
+			this.showAudioMessage(Text.literal(error).formatted(Formatting.RED));
+		} else {
+			this.showAudioMessage(Text.literal("已恢复内置音频").formatted(Formatting.GREEN));
+		}
+		this.updateResetButton();
+	}
+
+	/** 没有自定义音频时，「取消自定义」置灰。 */
+	private void updateResetButton() {
+		if (this.resetButton != null) {
+			this.resetButton.active = IceSoundAudio.hasCustomAudio();
+		}
 	}
 
 	/** 让全局开关显示跟随四种音效的实际状态，并把当前不起作用的按钮/滑块置灰。 */
@@ -156,6 +263,10 @@ public class IceSoundConfigScreen extends Screen {
 				}
 			}
 		}
+		if (this.customButton != null) {
+			this.customButton.active = actionsOn;
+		}
+		this.updateResetButton();
 	}
 
 	private ButtonWidget toggle(int x, int y, int width, int height, String label, Supplier<Boolean> getter, Consumer<Boolean> setter) {
@@ -173,7 +284,7 @@ public class IceSoundConfigScreen extends Screen {
 	@Override
 	public void render(DrawContext context, int mouseX, int mouseY, float delta) {
 		super.render(context, mouseX, mouseY, delta);
-		context.drawCenteredTextWithShadow(this.textRenderer, this.title, this.width / 2, 20, 0xFFFFFF);
+		context.drawCenteredTextWithShadow(this.textRenderer, this.title, this.width / 2, 4, 0xFFFFFF);
 
 		for (int action = 0; action < IceSoundConfig.ACTION_COUNT; action++) {
 			int columnCenter = this.gridLeft + action * (this.sliderWidth + GAP) + this.sliderWidth / 2;
@@ -181,7 +292,7 @@ public class IceSoundConfigScreen extends Screen {
 		}
 		for (int block = 0; block < IceSoundConfig.BLOCK_COUNT; block++) {
 			context.drawCenteredTextWithShadow(this.textRenderer, Text.literal(BLOCK_LABELS[block]),
-					this.labelX + 17, this.sliderTop + block * 22 + 6, 0xA0A0A0);
+					this.labelX + 17, this.sliderTop + block * ROW + 6, 0xA0A0A0);
 		}
 	}
 
@@ -202,8 +313,7 @@ public class IceSoundConfigScreen extends Screen {
 		private boolean ready;
 
 		PitchSlider(int x, int y, int width, int height, int block, int action) {
-			super(x, y, width, height, Text.empty(),
-					progress(IceSoundConfig.get().pitch[block][action]));
+			super(x, y, width, height, Text.empty(), progress(IceSoundConfig.get().pitch[block][action]));
 			this.block = block;
 			this.action = action;
 			this.ready = true;

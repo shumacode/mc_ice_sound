@@ -48,6 +48,10 @@ public final class IceSoundConfig {
 	public boolean ice = true;
 	public boolean packedIce = true;
 	public boolean blueIce = true;
+	/** 是否给「自定义方块」列表里的方块套用模组音效。 */
+	public boolean custom = true;
+	/** 自定义方块 ID，用分号分隔，例如 minecraft:glass;minecraft:stone 。 */
+	public String customBlocks = "";
 
 	/** 最终音高，下标 [方块][音效]，顺序见上面的常量。 */
 	public float[][] pitch = defaultPitch();
@@ -192,6 +196,8 @@ public final class IceSoundConfig {
 		this.ice = other.ice;
 		this.packedIce = other.packedIce;
 		this.blueIce = other.blueIce;
+		this.custom = other.custom;
+		this.customBlocks = other.customBlocks;
 
 		float[][] copy = new float[BLOCK_COUNT][ACTION_COUNT];
 		for (int block = 0; block < BLOCK_COUNT; block++) {
