@@ -17,16 +17,9 @@
 | --- | --- | --- |
 | 1.21.1 | >=0.18.1 | Fabric API |
 
-最新版本下载链接：右侧Release 或[蓝奏云](https://wwbgb.lanzoul.com/intom4gz0qkh) 密码:2abk，[百度云](https://pan.baidu.com/s/17VwlwAZ1kam6cqsQ6eh76A?pwd=k863) 提取码:k863
+最新版本下载链接：右侧Release
 
 *注：目前仅支持1.21.1，其它版本正在制作中，敬请期待...*
-
-## 更新情况
-
-| Mod 版本 | 主要更新内容 | 更新性质 | 更新时间 | 下载链接
-| --- | --- | --- | --- | --- |
-| 1.0.0-beta | 模组基本内容 | 预发布版本 | 2026/11/22 | [蓝奏云](https://wwbgb.lanzoul.com/iIvJc4gz0l9g)
-| 1.0.0 | 模组设置 | 正式版本 | 2026/11/22 | 见上 |
 
 ## 许可证
 
